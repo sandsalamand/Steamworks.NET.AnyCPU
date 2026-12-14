@@ -34,7 +34,13 @@ namespace Steamworks
 
 					// platform specific suffix is not needed, to reuse default unmanaged dependencies resolve logic on win64
 					string x64LibName = $"{libraryName}64";
-					NativeLibrary.TryLoad(x64LibName, assembly, searchPath, out nint lib);
+					if (!NativeLibrary.TryLoad(x64LibName, assembly, searchPath, out nint lib)) {
+						// second chance, like on the other platforms: the default search misses the assembly's
+						// directory when the assembly was loaded from memory, and only finds the native through
+						// the application or working directory
+						string path = Path.Combine(GetSecondChanceSearchDirectory(assembly), x64LibName + ".dll");
+						NativeLibrary.TryLoad(path, assembly, searchPath, out lib);
+					}
 
 					return lib;
 				} else {
@@ -51,18 +57,7 @@ namespace Steamworks
 							extension = ".so"; // I can't imagine what else platforms other than linux that
 											   // Steamworks.NET.AnyCPU will run on, but let's be future proof
 
-						// Assembly.Location is the file path of the assembly, not its directory
-						string searchDirectory = Path.GetDirectoryName(assembly.Location);
-
-						if (string.IsNullOrEmpty(searchDirectory)) {
-							System.Diagnostics.Debug.WriteLine("It seems you are loading Steamworks.NET.AnyCPU from memory," +
-								" auto-detect steam native location is not possible," +
-								" now trying AppDomain.CurrentDomain.BaseDirectory." +
-								" If that fails too, load the steam native yourself with NativeLibrary.Load before the first Steamworks call.");
-							searchDirectory = AppDomain.CurrentDomain.BaseDirectory;
-						}
-
-						string path = Path.Combine(searchDirectory, Path.ChangeExtension(nixPrefix + libraryName, extension));
+						string path = Path.Combine(GetSecondChanceSearchDirectory(assembly), Path.ChangeExtension(nixPrefix + libraryName, extension));
 
 						// second chance or user specified behavior search, not caring failures anymore
 						NativeLibrary.TryLoad(path, assembly, searchPath, out lib);
@@ -72,6 +67,23 @@ namespace Steamworks
 				}
 			}
 			return 0;
+		}
+
+		// The directory of the assembly, or AppDomain.CurrentDomain.BaseDirectory when the assembly was loaded from memory
+		// (eg by a host's AssemblyLoadContext.LoadFromStream) and has no location.
+		private static string GetSecondChanceSearchDirectory(System.Reflection.Assembly assembly) {
+			// Assembly.Location is the file path of the assembly, not its directory
+			string searchDirectory = Path.GetDirectoryName(assembly.Location);
+
+			if (string.IsNullOrEmpty(searchDirectory)) {
+				System.Diagnostics.Debug.WriteLine("It seems you are loading Steamworks.NET.AnyCPU from memory," +
+					" auto-detect steam native location is not possible," +
+					" now trying AppDomain.CurrentDomain.BaseDirectory." +
+					" If that fails too, load the steam native yourself with NativeLibrary.Load before the first Steamworks call.");
+				searchDirectory = AppDomain.CurrentDomain.BaseDirectory;
+			}
+
+			return searchDirectory;
 		}
 	}
 }
